@@ -102,6 +102,8 @@ def features_from_pbf(cfg, filters: list[str], name: str) -> gpd.GeoDataFrame:
     seq = work(cfg, "osm", f"{name}.geojsonseq")
     _osmium("tags-filter", "--overwrite", "-o", filt, area, *filters)
     _osmium("export", "--overwrite", "-f", "geojsonseq", "--attributes=type,id", "-o", seq, filt)
+    if seq.stat().st_size == 0:  # nothing matched here (e.g. no private land): empty, not an error
+        return gpd.GeoDataFrame({"osm_id": []}, geometry=[], crs=4326)
     gdf = gpd.read_file(seq)
     if gdf.crs is None:
         gdf = gdf.set_crs(4326)
