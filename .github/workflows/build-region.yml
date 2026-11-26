@@ -1,6 +1,7 @@
 # The build robot: builds one region with every feature and puts it in Cloudflare R2, where the
 # app downloads it. Started by the Cloudflare helper (worker/), never by hand.
-# Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY. Variable: R2_BUCKET.
+# No secrets: it uploads through the helper, proving who it is with GitHub's sign-in token (OIDC).
+# Variable: MAPS_URL (the helper's address).
 name: build-region
 run-name: region ${{ inputs.id }}
 on:
@@ -15,12 +16,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    permissions: { contents: read, id-token: write }
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: auto
-      R2: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-      DEST: s3://${{ vars.R2_BUCKET }}/regions/${{ inputs.id }}
+      MAPS: ${{ vars.MAPS_URL }}
+      ID: ${{ inputs.id }}
     steps:
       - name: Check inputs
         env: { ID: "${{ inputs.id }}", BBOX: "${{ inputs.bbox }}" }
@@ -40,11 +39,23 @@ jobs:
       - name: Build (same steps as on the Mac)
         run: ./run_all.sh region.yaml
       - name: Upload (manifest last, so the app only sees whole regions)
-        env: { ID: "${{ inputs.id }}" }
         run: |
+          tok() { curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kanyatrek-maps" | jq -r .value; }
+          call() { curl -sSf --retry 3 -H "Authorization: Bearer $(tok)" "$@"; }
+          put() {  # local file, remote path
+            local u p
+            u="$MAPS/upload/$ID/$(jq -rn --arg p "$2" '$p|split("/")|map(@uri)|join("/")')"
+            if [ "$(stat -c%s "$1")" -le 52428800 ]; then call -X PUT --data-binary @"$1" "$u" >/dev/null; return; fi
+            local up d n=1; up=$(call -X POST "$u?start" | jq -r '.uploadId|@uri'); d=$(mktemp -d)
+            split -b 50M "$1" "$d/p"
+            for p in "$d"/p*; do call -X PUT --data-binary @"$p" "$u?uploadId=$up&part=$n" >> "$d/parts"; n=$((n+1)); done
+            jq -s . "$d/parts" | call -X POST -H 'content-type: application/json' --data-binary @- "$u?uploadId=$up&complete" >/dev/null
+          }
           cd "regions/$ID"
-          aws s3 cp . "$DEST/" --recursive --exclude manifest.json --exclude preview.png --endpoint-url "$R2" --only-show-errors
-          aws s3 cp manifest.json "$DEST/manifest.json" --endpoint-url "$R2" --only-show-errors
+          find . -type f ! -name manifest.json ! -name preview.png | sed 's#^\./##' | while IFS= read -r f; do put "$f" "$f"; done
+          put manifest.json manifest.json
       - name: Mark failed
         if: failure()
-        run: echo failed | aws s3 cp - "$DEST/failed" --endpoint-url "$R2" --only-show-errors || true
+        run: |
+          t=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kanyatrek-maps" | jq -r .value)
+          echo failed | curl -sS -X PUT -H "Authorization: Bearer $t" --data-binary @- "$MAPS/upload/$ID/failed" || true

@@ -1,0 +1,20 @@
+import assert from "node:assert";
+const { robotAllowed } = await import("./index.js");
+const kp = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: "SHA-256" }, true, ["sign","verify"]);
+const jwk = { ...(await crypto.subtle.exportKey("jwk", kp.publicKey)), kid: "k1" };
+const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const now = 1e9, repo = "EricEj/kanyatrek-maps";
+const tokenFor = async (claims) => {
+  const h = enc({ alg: "RS256", kid: "k1" }), b = enc({ iss: "https://token.actions.githubusercontent.com", aud: "kanyatrek-maps", exp: now + 300, nbf: now - 5, repository: repo, workflow_ref: `${repo}/.github/workflows/build-region.yml@refs/heads/main`, ...claims });
+  const sig = Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", kp.privateKey, Buffer.from(`${h}.${b}`))).toString("base64url");
+  return `Bearer ${h}.${b}.${sig}`;
+};
+const keys = async () => [jwk];
+assert.equal(await robotAllowed(await tokenFor({}), repo, keys, now), true);
+assert.equal(await robotAllowed(await tokenFor({ repository: "evil/x" }), repo, keys, now), false);
+assert.equal(await robotAllowed(await tokenFor({ aud: "other" }), repo, keys, now), false);
+assert.equal(await robotAllowed(await tokenFor({ exp: now - 1 }), repo, keys, now), false);
+assert.equal(await robotAllowed(await tokenFor({ workflow_ref: `${repo}/.github/workflows/other.yml@x` }), repo, keys, now), false);
+const t = await tokenFor({}); assert.equal(await robotAllowed(t.slice(0, -4) + "AAAA", repo, keys, now), false);
+assert.equal(await robotAllowed(undefined, repo, keys, now), false);
+console.log("oidc self-check passed");
