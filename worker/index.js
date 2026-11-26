@@ -34,7 +34,8 @@ async function status(env, id) {
   if (keys.includes("manifest.json")) {
     let all = list.objects, cur = list;
     while (cur.truncated) { cur = await env.BUCKET.list({ prefix: `regions/${id}/`, cursor: cur.cursor }); all = all.concat(cur.objects); }
-    return { id, status: "ready", files: all.map((o) => ({ path: o.key.slice(`regions/${id}/`.length), size: o.size })) };
+    const files = all.map((o) => ({ path: o.key.slice(`regions/${id}/`.length), size: o.size }));
+    return { id, status: "ready", files: files.filter((f) => f.path !== "failed") }; // left by an earlier try
   }
   if (keys.includes("failed")) return { id, status: "failed" };
   const started = Number(await env.KV.get(`started:${id}`)) || 0;
