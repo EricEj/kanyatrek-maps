@@ -62,6 +62,13 @@ def jpeg_bytes(rgb: np.ndarray, quality: int) -> bytes:
     return buf.getvalue()
 
 
+def webp_bytes(rgba: np.ndarray, quality: int) -> bytes:
+    """Lossy WebP that keeps transparency (JPEG can't): see-through where there's no data."""
+    buf = io.BytesIO()
+    Image.fromarray(rgba, "RGBA").save(buf, format="WEBP", quality=quality, method=4)  # 6 is ~3x slower for ~2% smaller
+    return buf.getvalue()
+
+
 def write_pmtiles(path: pathlib.Path, tiles: dict[tuple[int, int, int], bytes], *,
                   tile_type: TileType, bbox, metadata: dict) -> None:
     if not tiles:

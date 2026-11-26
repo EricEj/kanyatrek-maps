@@ -1,7 +1,7 @@
 """Step 5b: export everything the phone needs into out/.
 
   out/terrain.pmtiles   terrain-RGB PNG tiles from work/dem_wgs84.tif
-  out/imagery.pmtiles   JPEG tiles from work/imagery_3857.tif (skipped if missing)
+  out/imagery.pmtiles   WebP tiles (see-through outside the photos) from work/imagery_3857.tif (skipped if missing)
   out/contours.pmtiles  vector contours (layer "contours": ele, idx) via tippecanoe
   out/map.pmtiles       vector basemap (layers: highways, water_areas, waterways,
                         wetlands, buildings, sea) via tippecanoe
@@ -78,12 +78,15 @@ def imagery(cfg):
     def enc(arr):
         if np.isnan(arr).all():
             return None
-        return tiles.jpeg_bytes(np.nan_to_num(arr, nan=0).clip(0, 255).astype("uint8").transpose(1, 2, 0), q)
+        # Outside the photos is see-through, so a neighbouring map shows through at the join.
+        alpha = np.where(np.isnan(arr).any(axis=0), 0, 255)[None]
+        rgba = np.concatenate([np.nan_to_num(arr, nan=0).clip(0, 255), alpha]).astype("uint8")
+        return tiles.webp_bytes(rgba.transpose(1, 2, 0), q)
 
     tl = tiles.render(img, t, crs, bbox_tuple(cfg), z["min_zoom"], z["max_zoom"], enc,
                       resampling=rs, progress=progress("imagery"))
     p = out(cfg, "imagery.pmtiles")
-    tiles.write_pmtiles(p, tl, tile_type=TileType.JPEG, bbox=bbox_tuple(cfg), metadata={
+    tiles.write_pmtiles(p, tl, tile_type=TileType.WEBP, bbox=bbox_tuple(cfg), metadata={
         "name": "imagery", "attribution": ATTRIBUTION["imagery"]})
     print(f"wrote {p}")
 
