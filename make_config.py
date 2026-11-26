@@ -6,6 +6,7 @@ Microsoft buildings from every country there, and the satellite photos from the 
 """
 import datetime as dt
 import sys
+import time
 
 import requests
 import yaml
@@ -28,7 +29,14 @@ def main():
     w, s, e, n = map(float, b)
     if not (-180 <= w < e <= 180 and -85 <= s < n <= 85) or (e - w) * (n - s) > 1.5:
         sys.exit("bad bbox (max about 1.5 square degrees)")
-    r = requests.get(INDEX, timeout=120, headers={"User-Agent": "kanyatrek-pipeline"})
+    for i in range(5):  # download sites drop connections now and then
+        try:
+            r = requests.get(INDEX, timeout=120, headers={"User-Agent": "kanyatrek-pipeline"})
+            break
+        except requests.ConnectionError:
+            if i == 4:
+                raise
+            time.sleep(10 * (i + 1))
     r.raise_for_status()
     index = r.json()
     urls = extracts(box(w, s, e, n), index)

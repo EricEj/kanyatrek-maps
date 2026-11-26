@@ -69,7 +69,7 @@ def area_pbf(cfg):
         if not pbf.exists():
             print(f"downloading {url} (one time, cached at {pbf})...")
             tmp = pbf.with_name(pbf.name + ".part")
-            subprocess.run(["curl", "-fL", "--retry", "5", "-C", "-", "-o", str(tmp), url], check=True)
+            subprocess.run(["curl", "-fL", "--retry", "5", "--retry-all-errors", "-C", "-", "-o", str(tmp), url], check=True)
             tmp.rename(pbf)
         clips.append(pbf)
     key = {"bbox": [w, s, e, n], "files": {str(p): p.stat().st_mtime for p in clips}}
