@@ -1,0 +1,123 @@
+# KanyaTrek data pipeline configuration.
+# Every script reads this file (override with --config path/to/other.yaml).
+
+area:
+  name: kanyakumari
+  # WGS84 bounding box. Change these four numbers to build a different area.
+  bbox:
+    min_lon: 77.1
+    min_lat: 8.0
+    max_lon: 77.6
+    max_lat: 8.6
+
+# Projected CRS used for slope + cost grid (metres). UTM 43N covers 72-78 E.
+crs: EPSG:32643
+cell_size_m: 30
+
+paths:
+  work: work        # intermediate files (safe to delete)
+  out: out          # final files that go onto the phone
+  layers: layers    # extra cost-grid inputs (extension point)
+
+dem:
+  # Copernicus GLO-30 public COGs on AWS (no account needed).
+  url_template: "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{ns}{lat:02d}_00_{ew}{lon:03d}_00_DEM/Copernicus_DSM_COG_10_{ns}{lat:02d}_00_{ew}{lon:03d}_00_DEM.tif"
+  margin_deg: 0.01   # read a little outside the bbox so edge slopes are valid
+
+osm:
+  # pbf (default): state extracts from download.openstreetmap.fr, clipped + merged with
+  #   osmium (brew install osmium-tool). ~310 MB one-time download, reliable.
+  # overpass: public Overpass API via osmnx; small, but servers are often overloaded/down.
+  source: pbf
+  pbf_urls:   # every extract that touches the bbox (Kanyakumari bbox spans TN + Kerala)
+    - https://download.openstreetmap.fr/extracts/asia/india/tamil_nadu-latest.osm.pbf
+    - https://download.openstreetmap.fr/extracts/asia/india/kerala-latest.osm.pbf
+  overpass_timeout_s: 240
+  retries: 8
+  overpass_urls:
+    - https://overpass-api.de/api
+    - https://overpass.kumi.systems/api
+    - https://overpass.private.coffee/api
+    - https://maps.mail.ru/osm/tools/overpass/api
+
+buildings:
+  # Microsoft Global ML Building Footprints (ODbL), used where OSM has no building.
+  microsoft_index_url: "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv"
+  microsoft_location: India
+  enabled: true
+
+imagery:
+  stac_url: "https://earth-search.aws.element84.com/v1"
+  collection: sentinel-2-l2a
+  datetime: "2024-01-01/2025-03-31"   # dry season scenes are least cloudy here
+  max_cloud_pct: 15
+  max_scenes: 10
+  resolution_m: 10
+
+cost:
+  max_slope_deg: 35          # steeper than this is impassable (unless on a trail)
+  # Piecewise-linear effort multiplier vs slope (degrees). Edit freely; must be sorted.
+  slope_curve:
+    - [0, 1.0]
+    - [5, 1.1]
+    - [10, 1.4]
+    - [15, 2.0]
+    - [20, 3.0]
+    - [25, 5.0]
+    - [30, 9.0]
+    - [35, 16.0]
+  off_trail_factor: 1.0      # multiplier for open ground (raise to prefer trails more)
+  # Trail factors by OSM highway=* value (lower = cheaper). Unknown values use `default`.
+  trail_factors:
+    default: 0.8
+    path: 0.7
+    footway: 0.7
+    bridleway: 0.7
+    steps: 0.9
+    track: 0.6
+    pedestrian: 0.6
+    cycleway: 0.65
+    residential: 0.6
+    unclassified: 0.6
+    service: 0.65
+    living_street: 0.6
+    tertiary: 0.6
+    secondary: 0.65
+    primary: 0.7
+    trunk: 0.8
+    motorway: null           # null = ignored (not walkable, not cheaper)
+    motorway_link: null
+  trail_width_m: 4           # trails are rasterised with all_touched so they stay connected
+  trails_override_max_slope: true
+  trails_override_blocks: true   # trails cross water (bridges) and building buffers
+  building_buffer_m: 5
+  water_block_buffer_m: 0
+  river_block_types: [river, canal]
+  river_buffer_m: 10
+  # Small waterways are crossable but costly (multiplier).
+  stream_factors:
+    stream: 3.0
+    drain: 2.0
+    ditch: 1.5
+  wetland_factor: 3.0
+  sea_level_block_m: 0       # DEM <= this AND connected to the grid edge = sea (blocked)
+  # Per-file defaults for layers/*.geojson. Feature properties mode/value/buffer_m override.
+  layers:
+    fences.geojson: {mode: multiply, value: 20, buffer_m: 3}
+  layer_default: {mode: multiply, value: 5, buffer_m: 0}
+
+tiles:
+  terrain: {min_zoom: 8, max_zoom: 13}
+  imagery: {min_zoom: 8, max_zoom: 15, jpeg_quality: 80}
+  map: {min_zoom: 8, max_zoom: 14}
+  contours: {min_zoom: 11, max_zoom: 14, interval_m: 10, index_every_m: 50, smooth_sigma: 1.0}
+
+places:
+  # Hilltops found in the elevation data (OSM has very few named peaks here).
+  # Prominence = how far you descend before you can climb anything higher.
+  summits:
+    enabled: true
+    min_prominence_m: 60   # smaller bumps on a ridge are not separate tops
+    min_elevation_m: 50
+    dedupe_m: 400          # skip a hilltop this close to an OSM peak (the OSM name wins)
+  fill_elevation: true     # give places without an OSM ele tag the DEM elevation

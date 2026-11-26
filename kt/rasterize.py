@@ -1,0 +1,66 @@
+"""Burn vector layers onto the cost grid."""
+from __future__ import annotations
+
+import pathlib
+
+import geopandas as gpd
+import numpy as np
+from rasterio import features
+
+from .grid import GridSpec
+
+LINE_TYPES = {"LineString", "MultiLineString"}
+
+
+def read_layer(path: pathlib.Path, crs: str) -> gpd.GeoDataFrame:
+    if not path.exists() or path.stat().st_size == 0:
+        return gpd.GeoDataFrame(geometry=[], crs=crs)
+    gdf = gpd.read_file(path)
+    if gdf.empty:
+        return gpd.GeoDataFrame(geometry=[], crs=crs)
+    if gdf.crs is None:
+        gdf = gdf.set_crs("EPSG:4326")
+    gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
+    return gdf.to_crs(crs)
+
+
+def mask(geoms, grid: GridSpec, *, all_touched: bool, buffer_m: float = 0.0) -> np.ndarray:
+    geoms = [g for g in geoms if g is not None and not g.is_empty]
+    if buffer_m > 0:
+        geoms = [g.buffer(buffer_m) for g in geoms]
+    if not geoms:
+        return np.zeros((grid.height, grid.width), dtype=bool)
+    out = features.rasterize(
+        ((g, 1) for g in geoms),
+        out_shape=(grid.height, grid.width),
+        transform=grid.transform,
+        fill=0,
+        all_touched=all_touched,
+        dtype="uint8",
+    )
+    return out.astype(bool)
+
+
+def min_value(pairs, grid: GridSpec, *, all_touched: bool) -> np.ndarray:
+    """Rasterise (geom, value) keeping the minimum value per cell; NaN where empty."""
+    pairs = [(g, float(v)) for g, v in pairs if g is not None and not g.is_empty]
+    out = np.full((grid.height, grid.width), np.nan, dtype="float64")
+    if not pairs:
+        return out
+    # rasterize: later shapes overwrite earlier, so burn highest value first.
+    pairs.sort(key=lambda p: -p[1])
+    burned = features.rasterize(
+        pairs,
+        out_shape=(grid.height, grid.width),
+        transform=grid.transform,
+        fill=np.nan,
+        all_touched=all_touched,
+        dtype="float64",
+    )
+    return burned
+
+
+def burn_geom(geom, grid: GridSpec, buffer_m: float) -> np.ndarray:
+    """One feature: lines use all_touched (stay continuous), polygons use cell centres."""
+    is_line = geom.geom_type in LINE_TYPES
+    return mask([geom], grid, all_touched=is_line or buffer_m > 0, buffer_m=buffer_m)

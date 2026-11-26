@@ -1,0 +1,18 @@
+# Cloudflare helper for map downloads (see index.js). Deploy: npx wrangler deploy
+name = "kanyatrek-maps"
+main = "index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_REPO = "OWNER/kanyatrek-maps"   # set to the robot's repository
+MAX_BUILDS_PER_DAY = "10"              # all phones together (free GitHub minutes)
+MAX_BUILDS_PER_PHONE = "3"             # per phone per day
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "kanyatrek-maps"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "531eef2ad6814708a406961459f18d14"
+# Secret (never in this file): npx wrangler secret put GITHUB_TOKEN
