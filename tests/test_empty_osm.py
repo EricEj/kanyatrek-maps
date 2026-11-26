@@ -10,7 +10,7 @@ def test_empty_export_gives_empty_layer(tmp_path, monkeypatch):
     monkeypatch.setattr(osm, "area_pbf", lambda cfg: tmp_path / "area.osm.pbf")
     monkeypatch.setattr(osm, "work", lambda cfg, *p: tmp_path.joinpath(*p))
     (tmp_path / "osm").mkdir()
-    monkeypatch.setattr(osm, "_osmium", lambda *a: Path(a[a.index("-o") + 1]).write_text(""))
+    monkeypatch.setattr(osm, "_osmium", lambda *a: Path(a[a.index("-o") + 1]).write_text("\n"))
     r = osm.features_from_pbf({}, ["nwr/access=private"], "restricted")
     assert len(r) == 0 and r.crs.to_epsg() == 4326
 
