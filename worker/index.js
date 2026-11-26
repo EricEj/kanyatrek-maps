@@ -41,10 +41,10 @@ async function status(env, id) {
   return { id, status: "none" };
 }
 
-async function count(env, key, max) {
+async function count(env, key, max, ttlDays = 2) {
   const n = Number(await env.KV.get(key)) || 0;
   if (n >= max) return false;
-  await env.KV.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
+  await env.KV.put(key, String(n + 1), ttlDays ? { expirationTtl: ttlDays * 86400 } : undefined);
   return true;
 }
 
@@ -62,6 +62,11 @@ async function build(req, env) {
     return json({ error: "You've asked for the most new maps for today. Try again tomorrow." }, 429);
   if (!(await count(env, `day:${day}:all`, Number(env.MAX_BUILDS_PER_DAY))))
     return json({ error: "Too many new maps are being made today. Try again tomorrow." }, 429);
+  // Free-plan guards: GitHub robot minutes per month, R2 storage (10 GB) for all maps ever made.
+  if (!(await count(env, `month:${day.slice(0, 7)}:all`, Number(env.MAX_BUILDS_PER_MONTH), 40)))
+    return json({ error: "The monthly limit for new maps is reached. Try again next month." }, 429);
+  if (!(await count(env, "total", Number(env.MAX_REGIONS_TOTAL), 0)))
+    return json({ error: "The map storage is full. New areas can't be made right now." }, 429);
   if (st.status === "failed") await env.BUCKET.delete(`regions/${id}/failed`);
   const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/build-region.yml/dispatches`, {
     method: "POST",

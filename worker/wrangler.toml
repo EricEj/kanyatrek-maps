@@ -4,9 +4,11 @@ main = "index.js"
 compatibility_date = "2025-01-01"
 
 [vars]
-GITHUB_REPO = "OWNER/kanyatrek-maps"   # set to the robot's repository
-MAX_BUILDS_PER_DAY = "10"              # all phones together (free GitHub minutes)
+GITHUB_REPO = "EricEj/kanyatrek-maps"   # set to the robot's repository
+MAX_BUILDS_PER_DAY = "4"               # all phones together (free GitHub minutes)
 MAX_BUILDS_PER_PHONE = "3"             # per phone per day
+MAX_BUILDS_PER_MONTH = "12"            # 12 x 150 min max = 1800 of the 2000 free private-repo minutes
+MAX_REGIONS_TOTAL = "25"               # 25 x ~340 MB biggest area = 8.5 of the 10 GB free R2
 
 [[r2_buckets]]
 binding = "BUCKET"
