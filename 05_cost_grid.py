@@ -5,6 +5,8 @@ Outputs:
   out/costgrid.bin      uint16 multipliers x100, 65535 = impassable (format: SPEC.md)
   out/costgrid.json     the same JSON header, for humans
   out/elevation.bin     int16 metres, same grid
+  out/plants.bin        uint16, same grid: 1 easy, 2 medium, 3 tough plants, 0 none or on a trail
+  out/streams.json      streams to cross on foot (not under roads or bridges)
   work/cost.tif         float32 multiplier GeoTIFF (inf = impassable) for checking in QGIS
   work/osm/sea.geojson  sea polygons (used by the map tiles)
 """
@@ -18,7 +20,9 @@ from shapely.geometry import shape
 from kt import costmodel
 from kt.config import bbox_tuple, cli, out, work
 from kt.grid import GridSpec, grid_from_bbox, write_grid
+from kt.landcover import plants
 from kt.rasterize import burn_geom, mask, min_value, read_layer
+from kt.streams import streams_json
 from kt.terrain import sea_mask
 
 
@@ -88,6 +92,15 @@ def main():
     wl = read_layer(osm / "wetlands.geojson", grid.crs)
     soft_mult = np.where(mask(wl.geometry, grid, all_touched=False), soft_mult * cc["wetland_factor"], soft_mult)
     water_cells = int(soft_block.sum())
+    out(cfg, "streams.json").write_text(streams_json(ww, hw, grid.crs))
+
+    # Plants: kept out of the costs, as avoiding them is a choice in the app. Trails are clear.
+    veg = plants(bbox_tuple(cfg), grid)
+    write_grid(out(cfg, "plants.bin"), np.where(np.isnan(trail), veg, 0).astype("uint16"),
+               {"kind": "plants", "dtype": "uint16", **grid.header(), "bbox_wgs84": list(bbox_tuple(cfg))})
+    with rasterio.open(work(cfg, "plants.tif"), "w", driver="GTiff", width=grid.width, height=grid.height,
+                       count=1, dtype="uint8", crs=grid.crs, transform=grid.transform, compress="deflate") as dst:
+        dst.write(veg, 1)
 
     b = read_layer(osm / "buildings.geojson", grid.crs)
     bmask = mask(b.geometry, grid, all_touched=False, buffer_m=cc["building_buffer_m"])

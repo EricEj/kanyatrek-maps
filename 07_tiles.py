@@ -5,9 +5,10 @@
   out/contours.pmtiles  vector contours (layer "contours": ele, idx) via tippecanoe
   out/map.pmtiles       vector basemap (layers: highways, water_areas, waterways,
                         wetlands, buildings, sea) via tippecanoe
+  out/plants.pmtiles    plants in green, yellow and red from work/plants.tif
   out/manifest.json     bbox, zooms, sizes, attributions
 
-Usage: python 07_tiles.py [--config config.yaml] [--only terrain,imagery,contours,map]
+Usage: python 07_tiles.py [--config config.yaml] [--only terrain,imagery,contours,map,plants]
 """
 import argparse
 import json
@@ -32,6 +33,7 @@ ATTRIBUTION = {
     "osm": "© OpenStreetMap contributors (ODbL)",
     "dem": "Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus 2014-2018, provided under COPERNICUS by the EU and ESA",
     "imagery": "Contains modified Copernicus Sentinel data",
+    "cover": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)",
     "buildings": "Building footprints © Microsoft (ODbL) and OpenStreetMap contributors",
 }
 
@@ -88,6 +90,32 @@ def imagery(cfg):
     p = out(cfg, "imagery.pmtiles")
     tiles.write_pmtiles(p, tl, tile_type=TileType.WEBP, bbox=bbox_tuple(cfg), metadata={
         "name": "imagery", "attribution": ATTRIBUTION["imagery"]})
+    print(f"wrote {p}")
+
+
+PLANT_COLOURS = np.array([[0, 0, 0, 0], [52, 199, 89, 255], [255, 204, 0, 255], [255, 59, 48, 255]], "uint8")
+
+
+def plants(cfg):
+    """Plants in green (easy), yellow (medium) and red (tough)."""
+    src_p = work(cfg, "plants.tif")
+    if not src_p.exists():
+        print("  (no work/plants.tif: run 05_cost_grid.py first; skipping plants)")
+        return
+    with rasterio.open(src_p) as src:
+        a, t, crs = src.read().astype("float32"), src.transform, src.crs
+
+    def enc(arr):
+        cls = np.nan_to_num(arr[0], nan=0).astype("uint8")
+        return tiles.webp_bytes(PLANT_COLOURS[cls], 85) if cls.any() else None
+
+    tl = tiles.render(a, t, crs, bbox_tuple(cfg), 8, 13, enc,
+                      resampling=lambda z: Resampling.mode if z < 12 else Resampling.nearest, progress=progress("plants"))
+    if not tl:
+        return
+    p = out(cfg, "plants.pmtiles")
+    tiles.write_pmtiles(p, tl, tile_type=TileType.WEBP, bbox=bbox_tuple(cfg), metadata={
+        "name": "plants", "attribution": ATTRIBUTION["cover"]})
     print(f"wrote {p}")
 
 
@@ -172,7 +200,7 @@ def manifest(cfg):
     print(f"  total {total:.1f} MB; wrote out/manifest.json")
 
 
-STEPS = {"terrain": terrain, "imagery": imagery, "contours": contours, "map": basemap}
+STEPS = {"terrain": terrain, "imagery": imagery, "contours": contours, "map": basemap, "plants": plants}
 
 
 def main():
