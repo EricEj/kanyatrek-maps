@@ -93,6 +93,7 @@ def main():
 
     hw = col(gdf, "highway")
     lines = gdf[gt.isin(LINES) & hw.notna()].copy()
+    lines["highway"] = hw[lines.index]  # an area with no roads or paths at all has no highway column
     lines["class"] = lines["highway"].map(
         lambda h: "road" if h in ROADS else "track" if h in TRACKS else "path" if h in PATHS else None)
     lines = lines[lines["class"].notna()]

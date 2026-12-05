@@ -8,6 +8,7 @@ import datetime as dt
 import sys
 import time
 
+import random
 import requests
 import yaml
 from shapely.geometry import box, shape
@@ -29,14 +30,14 @@ def main():
     w, s, e, n = map(float, b)
     if not (-180 <= w < e <= 180 and -85 <= s < n <= 85) or (e - w) * (n - s) > 1.5:
         sys.exit("bad bbox (max about 1.5 square degrees)")
-    for i in range(5):  # download sites drop connections now and then
+    for i in range(10):  # the download site turns busy callers away for a while: wait longer each time (~25 min in all)
         try:
             r = requests.get(INDEX, timeout=120, headers={"User-Agent": "kanyatrek-pipeline"})
             break
         except requests.ConnectionError:
-            if i == 4:
+            if i == 9:
                 raise
-            time.sleep(10 * (i + 1))
+            time.sleep(30 * (i + 1) + random.uniform(0, 20))
     r.raise_for_status()
     index = r.json()
     urls = extracts(box(w, s, e, n), index)
