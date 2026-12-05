@@ -8,7 +8,9 @@ import datetime as dt
 import sys
 import time
 
+import json
 import random
+from pathlib import Path
 import requests
 import yaml
 from shapely.geometry import box, shape
@@ -30,7 +32,9 @@ def main():
     w, s, e, n = map(float, b)
     if not (-180 <= w < e <= 180 and -85 <= s < n <= 85) or (e - w) * (n - s) > 1.5:
         sys.exit("bad bbox (max about 1.5 square degrees)")
-    for i in range(10):  # the download site turns busy callers away for a while: wait longer each time (~25 min in all)
+    # A saved copy of the list (it rarely changes) saves asking the busy site on every build.
+    saved = Path(__file__).parent / "geofabrik-index.json"
+    for i in range(0 if saved.exists() else 10):  # the download site turns busy callers away for a while: wait longer each time (~25 min in all)
         try:
             r = requests.get(INDEX, timeout=120, headers={"User-Agent": "kanyatrek-pipeline"})
             break
@@ -38,8 +42,11 @@ def main():
             if i == 9:
                 raise
             time.sleep(30 * (i + 1) + random.uniform(0, 20))
-    r.raise_for_status()
-    index = r.json()
+    if saved.exists():
+        index = json.loads(saved.read_text())
+    else:
+        r.raise_for_status()
+        index = r.json()
     urls = extracts(box(w, s, e, n), index)
     if not urls:
         sys.exit("no OpenStreetMap extract covers this area (open sea?)")
