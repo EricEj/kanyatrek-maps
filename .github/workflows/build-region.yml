@@ -29,6 +29,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
+      # Big cities (San Francisco, Los Angeles) ran this machine out of memory and disk: free ~30 GB of unused tools, add 12 GB of swap.
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo fallocate -l 12G /mnt/kt-swap && sudo chmod 600 /mnt/kt-swap && sudo mkswap /mnt/kt-swap && sudo swapon /mnt/kt-swap || true
+          df -h / /mnt; free -g
       - name: Tools
         run: |
           # GitHub's machines can't reach some download sites over IPv6 (Geofabrik): IPv4 only.
