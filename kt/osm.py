@@ -1,6 +1,7 @@
 """Shared Overpass helpers (osmnx) with retries across mirror endpoints."""
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -51,6 +52,26 @@ def _osmium(*args) -> None:
         raise SystemExit("osmium not found: brew install osmium-tool")
     print("  $ osmium " + " ".join(str(a) for a in args))
     subprocess.run([exe, *map(str, args)], check=True)
+
+
+READY = "https://github.com/EricEj/kanyatrek-maps/releases/download"
+
+
+def ready_tag(w: float) -> str:
+    """GitHub release that holds a square's ready-cut piece (one per 20° of longitude: a release holds at most 1,000 files)."""
+    return f"areas-{int((w + 180) // 20)}"
+
+
+def _download_ready(rid: str, w: float, area: Path) -> bool:
+    import subprocess
+    tmp = area.with_name(area.name + ".part")
+    r = subprocess.run(["curl", "-fsL", "--retry", "3", "-o", str(tmp), f"{READY}/{ready_tag(w)}/{rid}.osm.pbf"])
+    if r.returncode or subprocess.run(["osmium", "fileinfo", "-e", str(tmp)], capture_output=True).returncode:
+        tmp.unlink(missing_ok=True)
+        return False
+    print(f"using the ready-cut piece for {rid}")
+    tmp.replace(area)
+    return True
 
 
 def _download(url: str, pbf: Path) -> bool:
@@ -111,6 +132,12 @@ def area_pbf(cfg):
     urls = cfg["osm"]["pbf_urls"]
     stamp = work(cfg, "osm", "area.stamp.json")
     area = work(cfg, "osm", "area.osm.pbf")
+    # The Mac helper (16_feed.py) cuts squares from Geofabrik at home and keeps them on GitHub: use that first, so a build
+    # never depends on Geofabrik letting the build machine in or on Overpass being up.
+    rid = cfg.get("area", {}).get("name", "")
+    if os.environ.get("PBF_CACHE") and rid and _download_ready(rid, w, area):
+        stamp.write_text(json.dumps({"bbox": [w, s, e, n], "ready": rid}))
+        return area
     clips = []
     for url in urls:
         # PBF_CACHE: a folder the build robot keeps between builds, so one state is downloaded once, not once per square.
