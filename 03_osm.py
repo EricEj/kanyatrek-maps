@@ -81,7 +81,8 @@ def from_overpass(cfg) -> gpd.GeoDataFrame:
 
 def from_pbf(cfg) -> gpd.GeoDataFrame:
     return features_from_pbf(cfg, ["nwr/highway", "nwr/waterway", "nwr/natural=water,wetland",
-                                   "nwr/landuse=reservoir,basin", "nwr/water", "nwr/building"], "base")
+                                   "nwr/landuse=reservoir,basin", "nwr/water", "nwr/building"], "base", keep=["name", "name:en", "official_name", "alt_name", "highway", "waterway", "natural", "landuse", "water", "wetland", "building",
+                                    "tunnel", "bridge", "surface", "class"])
 
 
 def main():

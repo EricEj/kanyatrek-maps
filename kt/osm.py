@@ -146,11 +146,12 @@ def area_pbf(cfg):
     return area
 
 
-def features_from_pbf(cfg, filters: list[str], name: str) -> gpd.GeoDataFrame:
+def features_from_pbf(cfg, filters: list[str], name: str, keep: list[str] | None = None) -> gpd.GeoDataFrame:
     """osmium tags-filter + export to a GeoDataFrame with every tag as a column.
 
     `filters` use osmium syntax, e.g. "nwr/highway", "nwr/natural=water,wetland".
-    Adds `osm_id` like "w123".
+    Adds `osm_id` like "w123". `keep`: only these tags become columns. A city has thousands of different tags, and a
+    column for each over every building ran the build machine out of memory.
     """
     area = area_pbf(cfg)
     filt = work(cfg, "osm", f"{name}.osm.pbf")
@@ -159,6 +160,15 @@ def features_from_pbf(cfg, filters: list[str], name: str) -> gpd.GeoDataFrame:
     _osmium("export", "--overwrite", "-f", "geojsonseq", "--attributes=type,id", "-o", seq, filt)
     if not seq.read_bytes()[:4096].strip():  # nothing matched (e.g. no private land): osmium writes "\n"
         return gpd.GeoDataFrame({"osm_id": []}, geometry=[], crs=4326)
+    if keep:
+        import json
+        slim, want = work(cfg, "osm", f"{name}.slim.geojsonseq"), {"@type", "@id", *keep}
+        with open(seq, encoding="utf-8") as src, open(slim, "w", encoding="utf-8") as dst:
+            for line in src:
+                f = json.loads(line.lstrip("\x1e"))
+                f["properties"] = {k: v for k, v in f["properties"].items() if k in want}
+                dst.write(json.dumps(f, ensure_ascii=False) + "\n")
+        seq = slim
     gdf = gpd.read_file(seq)
     if gdf.crs is None:
         gdf = gdf.set_crs(4326)
