@@ -38,8 +38,19 @@ jobs:
       - name: Config for this region
         env: { ID: "${{ inputs.id }}", BBOX: "${{ inputs.bbox }}" }
         run: .venv/bin/python make_config.py "$ID" ${BBOX//,/ } > region.yaml
+      # One state's OpenStreetMap file serves many squares: keep it between builds (a week), so Geofabrik isn't asked every time and doesn't turn us away.
+      - name: Which OpenStreetMap files
+        id: pbf
+        run: echo "key=pbf-$(.venv/bin/python -c "import yaml,hashlib;print(hashlib.md5(' '.join(yaml.safe_load(open('region.yaml'))['osm']['pbf_urls']).encode()).hexdigest())")-$(date +%G%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with: { path: pbf-cache, key: "${{ steps.pbf.outputs.key }}" }
       - name: Build (same steps as on the Mac)
+        env: { PBF_CACHE: "${{ github.workspace }}/pbf-cache" }
         run: ./run_all.sh region.yaml
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('pbf-cache/*.osm.pbf') != ''
+        continue-on-error: true
+        with: { path: pbf-cache, key: "${{ steps.pbf.outputs.key }}" }
       - name: Upload (manifest last, so the app only sees whole regions)
         run: |
           tok() { curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kanyatrek-maps" | jq -r .value; }

@@ -24,7 +24,15 @@ def extracts(area, index) -> list[str]:
     parents = {f["properties"].get("parent") for f in feats}
     hits = [f for f in feats if f["properties"]["id"] not in parents and f.get("geometry")
             and shape(f["geometry"]).intersects(area)]
-    return sorted(f["properties"]["urls"]["pbf"] for f in hits)
+    # Big groups (us-west, alps, dach) also have no sub-regions: drop a file (biggest first) when the smaller ones already
+    # cover its part of the square, so a square downloads the state, not a 3 GB group too. Neighbouring countries both stay.
+    from shapely.ops import unary_union
+    picked = sorted(hits, key=lambda f: -shape(f["geometry"]).area)
+    for f in list(picked):
+        rest = unary_union([shape(o["geometry"]) for o in picked if o is not f and shape(o["geometry"]).area < shape(f["geometry"]).area])
+        if shape(f["geometry"]).intersection(area).difference(rest).area < area.area * 0.005:
+            picked.remove(f)
+    return sorted(f["properties"]["urls"]["pbf"] for f in picked)
 
 
 def main():

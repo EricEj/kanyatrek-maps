@@ -1,7 +1,9 @@
 """Shared Overpass helpers (osmnx) with retries across mirror endpoints."""
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 
 import geopandas as gpd
 import osmnx as ox
@@ -51,13 +53,55 @@ def _osmium(*args) -> None:
     subprocess.run([exe, *map(str, args)], check=True)
 
 
+def _download(url: str, pbf: Path) -> bool:
+    """One extract: Geofabrik, then the same file on openstreetmap.fr. False if no copy could be had."""
+    import subprocess
+    tmp = pbf.with_name(pbf.name + ".part")
+    fr = url.replace("https://download.geofabrik.de/", "https://download.openstreetmap.fr/extracts/")
+    head, name = fr.rsplit("/", 1)
+    # openstreetmap.fr names files like Geofabrik but with _ for -, and one folder up (europe/switzerland-latest).
+    tries = [url, fr, f"{head}/{name.replace('-', '_').replace('_latest', '-latest')}", f"{head.rsplit('/', 1)[0]}/{name}"]
+    for src in dict.fromkeys(tries):
+        print(f"downloading {src} (one time, cached at {pbf})...")
+        # Fail fast: Geofabrik refuses some build machines outright, and Overpass is the last resort anyway.
+        if subprocess.run(["curl", "-fL", "--retry", "2", "--connect-timeout", "20", "-o", str(tmp), src]).returncode == 0:
+            tmp.rename(pbf)
+            return True
+    tmp.unlink(missing_ok=True)
+    return False
+
+
+def _overpass_area(cfg, w, s, e, n, out: Path, depth: int = 0) -> None:
+    """The bbox straight from Overpass (no extract site needed); splits into quarters if a server says it's too big."""
+    import subprocess
+    q = (f"[out:xml][timeout:900][maxsize:2000000000];(nw({s},{w},{n},{e});"
+         f"rel({s},{w},{n},{e})[type~\"^(multipolygon|route)$\"];);(._;>;);out body;")
+    raw = out.with_suffix(".osm")
+    for i, ep in enumerate(cfg["osm"]["overpass_urls"] * 2):
+        print(f"  Overpass {ep} for {w},{s},{e},{n} (try {i + 1})")
+        r = subprocess.run(["curl", "-sf", "-m", "1000", "-A", "KanyaTrek-pipeline", "-o", str(raw), f"{ep}/interpreter", "--data-urlencode", f"data={q}"])
+        # A full answer ends with </osm>; a timed-out one carries a <remark> instead.
+        if r.returncode == 0 and raw.exists() and b"</osm>" in raw.read_bytes()[-200:] and b"<remark" not in raw.read_bytes()[-2000:]:
+            _osmium("sort", "--overwrite", "-o", out, raw)
+            raw.unlink()
+            return
+        time.sleep(10 * (i + 1))  # servers take turns, so a down one costs little
+    if depth >= 2:
+        raise RuntimeError(f"Overpass could not give {w},{s},{e},{n}")
+    mx, my, parts = (w + e) / 2, (s + n) / 2, []
+    for j, (a, b, c, d) in enumerate([(w, s, mx, my), (mx, s, e, my), (w, my, mx, n), (mx, my, e, n)]):
+        part = out.with_name(f"{out.stem}_{j}.osm.pbf")
+        _overpass_area(cfg, a, b, c, d, part, depth + 1)
+        parts.append(part)
+    _osmium("merge", "--overwrite", "-o", out, *parts)
+
+
 def area_pbf(cfg):
-    """Download the configured extracts once, clip each to the bbox and merge.
+    """The map data for the bbox: the configured extracts, clipped and merged (or Overpass if no extract can be had).
 
     Returns work/osm/area.osm.pbf (rebuilt when the bbox or the extracts change).
     """
     import json
-    import subprocess
 
     w, s, e, n = bbox_tuple(cfg)
     urls = cfg["osm"]["pbf_urls"]
@@ -65,13 +109,20 @@ def area_pbf(cfg):
     area = work(cfg, "osm", "area.osm.pbf")
     clips = []
     for url in urls:
-        pbf = work(cfg, "pbf", url.rsplit("/", 1)[-1])
-        if not pbf.exists():
-            print(f"downloading {url} (one time, cached at {pbf})...")
-            tmp = pbf.with_name(pbf.name + ".part")
-            subprocess.run(["curl", "-fL", "--retry", "5", "--retry-all-errors", "-C", "-", "-o", str(tmp), url], check=True)
-            tmp.rename(pbf)
+        # PBF_CACHE: a folder the build robot keeps between builds, so one state is downloaded once, not once per square.
+        cache = os.environ.get("PBF_CACHE")
+        pbf = Path(cache, url.rsplit("/", 1)[-1]) if cache else work(cfg, "pbf", url.rsplit("/", 1)[-1])
+        pbf.parent.mkdir(parents=True, exist_ok=True)
+        if not pbf.exists() and not _download(url, pbf):
+            clips = None
+            break
         clips.append(pbf)
+    if clips is None:
+        key = {"bbox": [w, s, e, n], "overpass": True}
+        if not (area.exists() and stamp.exists() and json.loads(stamp.read_text()) == key):
+            _overpass_area(cfg, w, s, e, n, area)
+            stamp.write_text(json.dumps(key))
+        return area
     key = {"bbox": [w, s, e, n], "files": {str(p): p.stat().st_mtime for p in clips}}
     if area.exists() and stamp.exists() and json.loads(stamp.read_text()) == key:
         return area

@@ -35,9 +35,11 @@ osm:
   overpass_timeout_s: 240
   retries: 8
   overpass_urls:
+    - https://z.overpass-api.de/api
+    - https://lz4.overpass-api.de/api
     - https://overpass-api.de/api
-    - https://overpass.kumi.systems/api
     - https://overpass.private.coffee/api
+    - https://overpass.kumi.systems/api
     - https://maps.mail.ru/osm/tools/overpass/api
 
 buildings:
