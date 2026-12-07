@@ -71,15 +71,19 @@ def _download(url: str, pbf: Path) -> bool:
     return False
 
 
-def _overpass_area(cfg, w, s, e, n, out: Path, depth: int = 0) -> None:
+def _overpass_area(cfg, w, s, e, n, out: Path, depth: int = 0, until: float = 0) -> None:
     """The bbox straight from Overpass (no extract site needed); splits into quarters if a server says it's too big."""
     import subprocess
     q = (f"[out:xml][timeout:900][maxsize:2000000000];(nw({s},{w},{n},{e});"
          f"rel({s},{w},{n},{e})[type~\"^(multipolygon|route)$\"];);(._;>;);out body;")
     raw = out.with_suffix(".osm")
+    # At most 20 minutes in all: a square Overpass can't give fails fast and is tried again later, instead of holding a build for hours.
+    until = until or time.time() + 1200
     for i, ep in enumerate(cfg["osm"]["overpass_urls"] * 2):
+        if time.time() > until:
+            raise RuntimeError(f"Overpass gave nothing in 20 minutes for {w},{s},{e},{n}")
         print(f"  Overpass {ep} for {w},{s},{e},{n} (try {i + 1})")
-        r = subprocess.run(["curl", "-sf", "-m", "1000", "-A", "KanyaTrek-pipeline", "-o", str(raw), f"{ep}/interpreter", "--data-urlencode", f"data={q}"])
+        r = subprocess.run(["curl", "-sf", "-m", str(max(30, int(until - time.time()))), "-A", "KanyaTrek-pipeline", "-o", str(raw), f"{ep}/interpreter", "--data-urlencode", f"data={q}"])
         # A full answer ends with </osm>; a timed-out one carries a <remark> instead.
         if r.returncode == 0 and raw.exists() and b"</osm>" in raw.read_bytes()[-200:] and b"<remark" not in raw.read_bytes()[-2000:]:
             _osmium("sort", "--overwrite", "-o", out, raw)
@@ -91,7 +95,7 @@ def _overpass_area(cfg, w, s, e, n, out: Path, depth: int = 0) -> None:
     mx, my, parts = (w + e) / 2, (s + n) / 2, []
     for j, (a, b, c, d) in enumerate([(w, s, mx, my), (mx, s, e, my), (w, my, mx, n), (mx, my, e, n)]):
         part = out.with_name(f"{out.stem}_{j}.osm.pbf")
-        _overpass_area(cfg, a, b, c, d, part, depth + 1)
+        _overpass_area(cfg, a, b, c, d, part, depth + 1, until)
         parts.append(part)
     _osmium("merge", "--overwrite", "-o", out, *parts)
 
