@@ -65,8 +65,11 @@ def ready_tag(w: float) -> str:
 def _download_ready(rid: str, w: float, area: Path) -> bool:
     import subprocess
     tmp = area.with_name(area.name + ".part")
-    r = subprocess.run(["curl", "-fsL", "--retry", "3", "-o", str(tmp), f"{READY}/{ready_tag(w)}/{rid}.osm.pbf"])
-    if r.returncode or subprocess.run(["osmium", "fileinfo", "-e", str(tmp)], capture_output=True).returncode:
+    url = f"{READY}/{ready_tag(w)}/{rid}.osm.pbf"
+    r = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(tmp), url], capture_output=True, text=True)
+    check = None if r.returncode else subprocess.run(["osmium", "fileinfo", "-e", str(tmp)], capture_output=True, text=True)
+    if r.returncode or check.returncode:
+        print(f"no ready-cut piece for {rid} ({url}): {(r.stderr if r.returncode else check.stderr).strip()[-200:]}")
         tmp.unlink(missing_ok=True)
         return False
     print(f"using the ready-cut piece for {rid}")
