@@ -50,6 +50,27 @@ async function count(env, key, max, ttlDays = 2) {
   return true;
 }
 
+/** The ready-made 1° squares that together hold this area, or null if any of them isn't made yet. */
+async function squares(env, box) {
+  const out = [];
+  for (let x = Math.floor(box[0]); x < box[2]; x++) for (let y = Math.floor(box[1]); y < box[3]; y++) {
+    const c = await status(env, regionId([x, y, x + 1, y + 1]));
+    if (c.status !== "ready") return null;
+    out.push(c);
+  }
+  return out;
+}
+const size = (parts) => Math.round(parts.reduce((a, p) => a + p.files.reduce((b, f) => b + f.size, 0), 0) / 1e6);
+
+/** Is this area made already (itself, or the ready-made squares holding it)? "ready" with its size, "building", or "none". */
+async function made(env, box) {
+  const st = await status(env, regionId(box));
+  if (st.status === "ready") return { status: "ready", mb: size([st]) };
+  const parts = await squares(env, box);
+  if (parts) return { status: "ready", mb: size(parts) };
+  return { status: st.status === "building" ? "building" : "none" };
+}
+
 async function build(req, env) {
   let body;
   try { body = await req.json(); } catch { return json({ error: "bad request" }, 400); }
@@ -58,6 +79,9 @@ async function build(req, env) {
   const id = regionId(box);
   const st = await status(env, id);
   if (st.status === "ready" || st.status === "building") return json(st);
+  // Ready-made 1° squares (made ahead of time) that hold the whole area answer at once, free.
+  const parts = await squares(env, box);
+  if (parts) return json({ ...parts[0], parts });
   const day = new Date().toISOString().slice(0, 10);
   const phone = String(body.phone ?? "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || req.headers.get("cf-connecting-ip") || "?";
   if (!(await count(env, `day:${day}:phone:${phone}`, Number(env.MAX_BUILDS_PER_PHONE))))
@@ -113,12 +137,35 @@ async function upload(req, env, id, path, q) {
   return json({ error: "bad request" }, 400);
 }
 
+/** How many new maps can still be made: by this phone today, by everyone today and this month, and room left. */
+async function quota(env, phone) {
+  const day = new Date().toISOString().slice(0, 10), n = async (k) => Number(await env.KV.get(k)) || 0;
+  const [p, d, m, t] = await Promise.all([n(`day:${day}:phone:${phone}`), n(`day:${day}:all`), n(`month:${day.slice(0, 7)}:all`), n("total")]);
+  const left = (max, used) => Math.max(0, Number(max) - used);
+  return { phone: left(env.MAX_BUILDS_PER_PHONE, p), today: left(env.MAX_BUILDS_PER_DAY, d), month: left(env.MAX_BUILDS_PER_MONTH, m),
+    monthMax: Number(env.MAX_BUILDS_PER_MONTH), room: left(env.MAX_REGIONS_TOTAL, t) };
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
     if (req.method === "POST" && p[0] === "build" && p.length === 1) return build(req, env);
     if (req.method === "GET" && p[0] === "status" && p.length === 2) return json(await status(env, p[1]));
+    // The ready-made 1° squares in a view (whole degrees, at most 150), so the download grid can show what's made.
+    if (req.method === "GET" && p[0] === "ready" && p.length === 1) {
+      const [w, s, e, n] = (url.searchParams.get("bbox") ?? "").split(",").map(Number).map((v, i) => (i < 2 ? Math.floor(v) : Math.ceil(v)));
+      if (![w, s, e, n].every(Number.isFinite) || w >= e || s >= n || (e - w) * (n - s) > 150) return json({ ready: null });
+      const cells = [];
+      for (let x = w; x < e; x++) for (let y = s; y < n; y++) cells.push([x, y]);
+      const made = await Promise.all(cells.map(([x, y]) => env.BUCKET.head(`regions/${regionId([x, y, x + 1, y + 1])}/manifest.json`)));
+      return json({ ready: cells.filter((_, i) => made[i]) });
+    }
+    if (req.method === "GET" && p[0] === "quota" && p.length === 2) {
+      const q = await quota(env, p[1].replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64));
+      const box = url.searchParams.has("bbox") ? snapBox(url.searchParams.get("bbox").split(",").map(Number)) : null;
+      return json(box ? { ...q, area: await made(env, box) } : q);
+    }
     if ((p[0] === "file" || p[0] === "upload") && p.length >= 3 &&
         (p.some((x) => x === ".." || x === "." || x.includes("\\")) || !/^[0-9a-z-]+$/.test(p[1]))) return json({ error: "bad path" }, 400);
     if (p[0] === "upload" && p.length >= 3) return upload(req, env, p[1], p.slice(2).join("/"), url.searchParams);

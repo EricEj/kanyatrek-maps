@@ -64,7 +64,7 @@ def ready_tag(w: float) -> str:
 
 def _download_ready(rid: str, w: float, area: Path) -> bool:
     import subprocess
-    tmp = area.with_name(area.name + ".part")
+    tmp = area.with_name("part-" + area.name)  # osmium tells the format from the name, so it must end in .osm.pbf
     url = f"{READY}/{ready_tag(w)}/{rid}.osm.pbf"
     r = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(tmp), url], capture_output=True, text=True)
     check = None if r.returncode else subprocess.run(["osmium", "fileinfo", "-e", str(tmp)], capture_output=True, text=True)

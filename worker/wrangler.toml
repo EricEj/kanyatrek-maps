@@ -5,10 +5,10 @@ compatibility_date = "2025-01-01"
 
 [vars]
 GITHUB_REPO = "EricEj/kanyatrek-maps"   # set to the robot's repository
-MAX_BUILDS_PER_DAY = "4"               # all phones together (free GitHub minutes)
-MAX_BUILDS_PER_PHONE = "3"             # per phone per day
-MAX_BUILDS_PER_MONTH = "12"            # 12 x 150 min max = 1800 of the 2000 free private-repo minutes
-MAX_REGIONS_TOTAL = "25"               # 25 x ~340 MB biggest area = 8.5 of the 10 GB free R2
+MAX_BUILDS_PER_DAY = "50"              # all phones together
+MAX_BUILDS_PER_PHONE = "5"             # per phone per day
+MAX_BUILDS_PER_MONTH = "500"            # robot repo is public, so GitHub minutes are free
+MAX_REGIONS_TOTAL = "400"              # 400 areas + ~450 ready-made squares = ~200 GB R2, about $3/month past the free 10 GB
 
 [[r2_buckets]]
 binding = "BUCKET"

@@ -2,7 +2,8 @@
 
 Output: out/world.pmtiles with layers
   ocean, lakes, rivers, roads (scalerank), borders (country), states (admin-1 lines),
-  cities (name, scalerank, pop), countries (label points: name)
+  cities (name, scalerank, pop), countries (label points: name),
+  peaks (name, ele), ranges (mountain ranges, deserts and other regions: name)
 Downloads are cached in work/naturalearth/.
 """
 import json
@@ -26,6 +27,8 @@ SOURCES = {
     "states": ("cultural", "admin_1_states_provinces_lines"),
     "cities": ("cultural", "populated_places_simple"),
     "countries": ("cultural", "admin_0_countries"),
+    "peaks": ("physical", "geography_regions_elevation_points"),
+    "ranges": ("physical", "geography_regions_points"),
 }
 
 
@@ -81,6 +84,12 @@ def main():
             pts["name"] = pts["NAME"]
             pts["scalerank"] = pts.get("LABELRANK", 3)
             n = to_geojson(pts, p, ["name", "scalerank"], "scalerank")
+        elif layer == "peaks":
+            gdf["ele"] = gdf.get("elevation")
+            n = to_geojson(gdf, p, ["name", "ele", "scalerank"], "scalerank")
+        elif layer == "ranges":
+            gdf["name"] = gdf.get("name", gdf.get("NAME"))
+            n = to_geojson(gdf, p, ["name", "scalerank"], "scalerank")
         elif layer == "rivers":
             n = to_geojson(gdf, p, ["name", "scalerank"], "scalerank")
         else:
@@ -88,6 +97,11 @@ def main():
         layers[layer] = p
         print(f"  {layer}: {n} features")
 
+    # Names from 14_world_names.py, when it has run: parks, forests, long trails, towns.
+    for kind in ("parks", "forests", "trails", "towns"):
+        f = work(cfg, "world-names", "x").parent.parent / "world-names" / f"{kind}.geojson"
+        if f.exists():
+            layers[kind] = f
     exe = shutil.which("tippecanoe") or sys.exit("tippecanoe not found: brew install tippecanoe")
     args = [exe, "-o", str(out(cfg, "world.pmtiles")), "--force", "-q", "-n", "world", "-Z", "0", "-z", "7",
             "--drop-densest-as-needed", "--simplification=4", "--detect-shared-borders",
