@@ -12,10 +12,24 @@ from .grid import GridSpec
 LINE_TYPES = {"LineString", "MultiLineString"}
 
 
+def read_vector(path) -> gpd.GeoDataFrame:
+    """gpd.read_file, except OSM tags GDAL takes for dates (start_date=20225-01-01) stay text instead of crashing."""
+    try:
+        return gpd.read_file(path)
+    except ValueError:  # pyogrio can't make year 20225 a date, and no GDAL option stops it guessing; slower pure-Python read
+        import json
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+        try:
+            feats = json.loads(text)["features"]
+        except json.JSONDecodeError:  # GeoJSON sequence: one feature per line
+            feats = [json.loads(l.lstrip("\x1e")) for l in text.splitlines() if l.strip("\x1e \t")]
+        return gpd.GeoDataFrame.from_features(feats, crs=4326)
+
+
 def read_layer(path: pathlib.Path, crs: str) -> gpd.GeoDataFrame:
     if not path.exists() or path.stat().st_size == 0:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
-    gdf = gpd.read_file(path, datetime_as_string=True)
+    gdf = read_vector(path)
     if gdf.empty:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
     if gdf.crs is None:

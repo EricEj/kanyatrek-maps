@@ -35,7 +35,8 @@ def main():
                                it.properties.get("s2:nodata_pixel_percentage", 100)))
     print(f"  {len(items)} candidate scenes")
     if not items:
-        raise SystemExit("no scenes found; widen imagery.datetime or raise max_cloud_pct")
+        print("  no scenes found (remote islands, polar edges); imagery skipped, the map shows without photos")
+        return
 
     mosaic = np.zeros((3, height, width), dtype="uint8")
     used = []

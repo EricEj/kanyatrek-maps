@@ -15,6 +15,7 @@ import requests
 from shapely.geometry import box, shape
 
 from kt.config import bbox_tuple, cli, work
+from kt.rasterize import read_vector
 
 
 def download(url, dest):
@@ -33,7 +34,7 @@ def download(url, dest):
 def main():
     cfg = cli(__doc__)
     osm_path = work(cfg, "osm", "buildings_osm.geojson")
-    osm = gpd.read_file(osm_path, datetime_as_string=True) if osm_path.exists() else gpd.GeoDataFrame(geometry=[], crs=4326)
+    osm = read_vector(osm_path) if osm_path.exists() else gpd.GeoDataFrame(geometry=[], crs=4326)
     if osm.crs is None:
         osm = osm.set_crs(4326)
     osm = osm[["geometry"]].assign(source="osm")

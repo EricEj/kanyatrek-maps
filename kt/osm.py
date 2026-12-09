@@ -10,6 +10,7 @@ import geopandas as gpd
 import osmnx as ox
 
 from .config import bbox_tuple, work
+from .rasterize import read_vector
 
 
 def configure_overpass(cfg) -> None:
@@ -199,7 +200,7 @@ def features_from_pbf(cfg, filters: list[str], name: str, keep: list[str] | None
                 f["properties"] = {k: v for k, v in f["properties"].items() if k in want}
                 dst.write(json.dumps(f, ensure_ascii=False) + "\n")
         seq = slim
-    gdf = gpd.read_file(seq, datetime_as_string=True)  # OSM tags such as start_date=20225 are text, not dates
+    gdf = read_vector(seq)
     if gdf.crs is None:
         gdf = gdf.set_crs(4326)
     gdf["osm_id"] = gdf["@type"].str[0] + gdf["@id"].astype(str)

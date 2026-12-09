@@ -43,3 +43,17 @@ def test_burn_geom_line_vs_polygon(grid):
     assert burn_geom(poly, grid, 0).sum() == 1
     line = LineString([grid.cell_center(4, 0), grid.cell_center(4, 9)])
     assert burn_geom(line, grid, 0)[4].all()
+
+
+def test_read_vector_keeps_bad_osm_dates_as_text(tmp_path):
+    import json
+    from kt.rasterize import read_vector
+    feats = [{"type": "Feature", "properties": {"start_date": v}, "geometry": {"type": "Point", "coordinates": [1, 2]}}
+             for v in ("2020-01-01", "20225-01-01")]
+    seq = tmp_path / "a.geojsonseq"
+    seq.write_text("".join("\x1e" + json.dumps(f) + "\n" for f in feats))
+    fc = tmp_path / "a.geojson"
+    fc.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    for p in (seq, fc):
+        g = read_vector(p)
+        assert list(g.start_date) == ["2020-01-01", "20225-01-01"] and g.crs.to_epsg() == 4326
