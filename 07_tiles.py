@@ -158,6 +158,9 @@ def contours(cfg):
                            geometry=[g.simplify(5) for g, _, _ in lines], crs=crs).to_crs(4326)
     gj = work(cfg, "contours.geojson")
     gdf.to_file(gj, driver="GeoJSON")
+    if gdf.empty:
+        print("  no contour lines (flat or all sea), contours.pmtiles skipped")
+        return
     print(f"  {len(gdf)} contour lines -> {gj.name}")
     run_tippecanoe(["-o", str(out(cfg, "contours.pmtiles")), "--force", "-q", "-l", "contours",
                     "-Z", str(zc["min_zoom"]), "-z", str(zc["max_zoom"]),

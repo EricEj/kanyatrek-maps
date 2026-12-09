@@ -15,7 +15,7 @@ LINE_TYPES = {"LineString", "MultiLineString"}
 def read_layer(path: pathlib.Path, crs: str) -> gpd.GeoDataFrame:
     if not path.exists() or path.stat().st_size == 0:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
-    gdf = gpd.read_file(path)
+    gdf = gpd.read_file(path, datetime_as_string=True)
     if gdf.empty:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
     if gdf.crs is None:

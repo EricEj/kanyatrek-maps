@@ -146,6 +146,9 @@ def main():
     counts = pd.Series([r[2] for r in rows]).value_counts().to_dict()
     print(f"  {len(rows)} searchable places, {len(feats)} with map labels: {counts}")
 
+    if not feats:
+        print("  no map labels, places.pmtiles skipped")
+        return
     exe = shutil.which("tippecanoe") or sys.exit("tippecanoe not found: brew install tippecanoe")
     subprocess.run([exe, "-o", str(out(cfg, "places.pmtiles")), "--force", "-q", "-l", "places",
                     "-n", "places", "-Z", "8", "-z", "14", "-r1", "--no-feature-limit",

@@ -147,8 +147,8 @@ def main():
     imp = enc == costmodel.IMPASSABLE
     fin = costmodel.decode(enc[~imp])
     print(f"wrote out/costgrid.bin {grid.width}x{grid.height} ({enc.nbytes / 1e6:.1f} MB): "
-          f"{100 * imp.mean():.1f}% impassable (sea {100 * sea.mean():.1f}%), "
-          f"passable multiplier median={np.median(fin):.2f} p95={np.percentile(fin, 95):.2f}")
+          f"{100 * imp.mean():.1f}% impassable (sea {100 * sea.mean():.1f}%), " +
+          (f"passable multiplier median={np.median(fin):.2f} p95={np.percentile(fin, 95):.2f}" if fin.size else "no passable land"))
     print("wrote out/elevation.bin, out/costgrid.json, work/cost.tif, work/osm/sea.geojson")
 
 

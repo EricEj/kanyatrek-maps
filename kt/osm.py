@@ -199,7 +199,7 @@ def features_from_pbf(cfg, filters: list[str], name: str, keep: list[str] | None
                 f["properties"] = {k: v for k, v in f["properties"].items() if k in want}
                 dst.write(json.dumps(f, ensure_ascii=False) + "\n")
         seq = slim
-    gdf = gpd.read_file(seq)
+    gdf = gpd.read_file(seq, datetime_as_string=True)  # OSM tags such as start_date=20225 are text, not dates
     if gdf.crs is None:
         gdf = gdf.set_crs(4326)
     gdf["osm_id"] = gdf["@type"].str[0] + gdf["@id"].astype(str)
