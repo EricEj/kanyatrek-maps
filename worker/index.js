@@ -29,12 +29,13 @@ export function snapBox(b) {
 }
 
 async function status(env, id) {
-  const list = await env.BUCKET.list({ prefix: `regions/${id}/` });
+  const opts = { prefix: `regions/${id}/`, include: ["customMetadata"] };
+  const list = await env.BUCKET.list(opts);
   const keys = list.objects.map((o) => o.key.slice(`regions/${id}/`.length));
   if (keys.includes("manifest.json")) {
     let all = list.objects, cur = list;
-    while (cur.truncated) { cur = await env.BUCKET.list({ prefix: `regions/${id}/`, cursor: cur.cursor }); all = all.concat(cur.objects); }
-    const files = all.map((o) => ({ path: o.key.slice(`regions/${id}/`.length), size: o.size }));
+    while (cur.truncated) { cur = await env.BUCKET.list({ ...opts, cursor: cur.cursor }); all = all.concat(cur.objects); }
+    const files = all.map((o) => ({ path: o.key.slice(`regions/${id}/`.length), size: Number(o.customMetadata?.raw) || o.size })); // gzipped grids: the size once unpacked
     return { id, status: "ready", files: files.filter((f) => f.path !== "failed") }; // left by an earlier try
   }
   if (keys.includes("failed")) return { id, status: "failed" };
@@ -121,16 +122,20 @@ export async function robotAllowed(auth, repo, keys = jwks, now = Date.now() / 1
     if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64u(m[3]), new TextEncoder().encode(`${m[1]}.${m[2]}`)))) return false;
     const c = JSON.parse(new TextDecoder().decode(b64u(m[2])));
     return c.iss === GH_ISS && c.aud === AUD && c.exp > now && c.nbf <= now + 60 && c.repository === repo &&
-      String(c.workflow_ref).startsWith(`${repo}/.github/workflows/build-region.yml@`);
+      [`${repo}/.github/workflows/build-region.yml@`, `${repo}/.github/workflows/shrink.yml@`].some((w) => String(c.workflow_ref).startsWith(w));
   } catch { return false; }
 }
 
 async function upload(req, env, id, path, q) {
   if (!(await robotAllowed(req.headers.get("authorization"), env.GITHUB_REPO))) return json({ error: "forbidden" }, 403);
   const key = `regions/${id}/${path}`;
-  if (req.method === "PUT" && !q.has("uploadId")) { await env.BUCKET.put(key, req.body); return json({ ok: true }); }
+  // ?gz=<unpacked bytes>: the body is gzipped; it is served with Content-Encoding: gzip so phones unpack it as it downloads.
+  if (q.has("gz") && !/^[1-9][0-9]{0,11}$/.test(q.get("gz"))) return json({ error: "bad gz" }, 400);
+  const meta = q.has("gz") ? { httpMetadata: { contentEncoding: "gzip" }, customMetadata: { raw: q.get("gz") } } : undefined;
+  if (req.method === "DELETE") { await env.BUCKET.delete(key); return json({ ok: true }); }
+  if (req.method === "PUT" && !q.has("uploadId")) { await env.BUCKET.put(key, req.body, meta); return json({ ok: true }); }
   // Files over the 100 MB request limit go up in parts.
-  if (req.method === "POST" && q.has("start")) return json({ uploadId: (await env.BUCKET.createMultipartUpload(key)).uploadId });
+  if (req.method === "POST" && q.has("start")) return json({ uploadId: (await env.BUCKET.createMultipartUpload(key, meta)).uploadId });
   const mp = env.BUCKET.resumeMultipartUpload(key, q.get("uploadId") ?? "");
   if (req.method === "PUT" && q.has("part")) return json(await mp.uploadPart(Number(q.get("part")), req.body));
   if (req.method === "POST" && q.has("complete")) { await mp.complete(await req.json()); return json({ ok: true }); }
@@ -172,7 +177,9 @@ export default {
     if (req.method === "GET" && p[0] === "file" && p.length >= 3) {
       const obj = await env.BUCKET.get(`regions/${p[1]}/${p.slice(2).join("/")}`);
       if (!obj) return json({ error: "not found" }, 404);
-      return new Response(obj.body, { headers: { "content-length": String(obj.size), "cache-control": "public, max-age=86400" } });
+      const headers = { "content-length": String(obj.size), "cache-control": "public, max-age=86400" };
+      if (obj.httpMetadata?.contentEncoding === "gzip") return new Response(obj.body, { headers: { ...headers, "content-encoding": "gzip" }, encodeBody: "manual" });
+      return new Response(obj.body, { headers });
     }
     return json({ error: "not found" }, 404);
   },

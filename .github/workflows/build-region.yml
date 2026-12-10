@@ -61,17 +61,24 @@ jobs:
         run: |
           tok() { curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kanyatrek-maps" | jq -r .value; }
           call() { curl -sSf --retry 3 -H "Authorization: Bearer $(tok)" "$@"; }
-          put() {  # local file, remote path
-            local u p
+          put() {  # local file, remote path, optional query (gz=<unpacked bytes>)
+            local u p q="${3:+$3&}"
             u="$MAPS/upload/$ID/$(jq -rn --arg p "$2" '$p|split("/")|map(@uri)|join("/")')"
-            if [ "$(stat -c%s "$1")" -le 52428800 ]; then call -X PUT --data-binary @"$1" "$u" >/dev/null; return; fi
-            local up d n=1; up=$(call -X POST "$u?start" | jq -r '.uploadId|@uri'); d=$(mktemp -d)
+            if [ "$(stat -c%s "$1")" -le 52428800 ]; then call -X PUT --data-binary @"$1" "$u?$q" >/dev/null; return; fi
+            local up d n=1; up=$(call -X POST "$u?${q}start" | jq -r '.uploadId|@uri'); d=$(mktemp -d)
             split -b 50M "$1" "$d/p"
             for p in "$d"/p*; do call -X PUT --data-binary @"$p" "$u?uploadId=$up&part=$n" >> "$d/parts"; n=$((n+1)); done
             jq -s . "$d/parts" | call -X POST -H 'content-type: application/json' --data-binary @- "$u?uploadId=$up&complete" >/dev/null
           }
           cd "regions/$ID"
-          find . -type f ! -name manifest.json ! -name preview.png | sed 's#^\./##' | while IFS= read -r f; do put "$f" "$f"; done
+          rm -f world.pmtiles  # the app has its own copy built in
+          find . -type f ! -name manifest.json ! -name preview.png ! -name '*.bin' | sed 's#^\./##' | while IFS= read -r f; do put "$f" "$f"; done
+          # The grids shrink ~5x with gzip and phones unpack them as they download (same file, ~55 MB less storage per region).
+          for f in *.bin; do
+            [ -f "$f" ] || continue
+            gzip -9 -n -c "$f" > "/tmp/$f.gz"
+            put "/tmp/$f.gz" "$f" "gz=$(stat -c%s "$f")"
+          done
           put manifest.json manifest.json
       - name: Mark failed
         if: failure()

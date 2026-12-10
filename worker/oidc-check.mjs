@@ -17,4 +17,5 @@ assert.equal(await robotAllowed(await tokenFor({ exp: now - 1 }), repo, keys, no
 assert.equal(await robotAllowed(await tokenFor({ workflow_ref: `${repo}/.github/workflows/other.yml@x` }), repo, keys, now), false);
 const t = await tokenFor({}); assert.equal(await robotAllowed(t.slice(0, -4) + "AAAA", repo, keys, now), false);
 assert.equal(await robotAllowed(undefined, repo, keys, now), false);
+assert.equal(await robotAllowed(await tokenFor({ workflow_ref: `${repo}/.github/workflows/shrink.yml@refs/heads/main` }), repo, keys, now), true);
 console.log("oidc self-check passed");
