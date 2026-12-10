@@ -102,7 +102,7 @@ def main():
                        count=1, dtype="uint8", crs=grid.crs, transform=grid.transform, compress="deflate") as dst:
         dst.write(veg, 1)
 
-    b = read_layer(osm / "buildings.geojson", grid.crs)
+    b = read_layer(osm / "buildings.geojson", grid.crs, columns=[])  # shapes only
     bmask = mask(b.geometry, grid, all_touched=False, buffer_m=cc["building_buffer_m"])
     soft_block |= bmask
     print(f"  water: {water_cells} cells blocked; buildings: {len(b)} -> {int(bmask.sum())} cells")

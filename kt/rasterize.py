@@ -5,6 +5,7 @@ import pathlib
 
 import geopandas as gpd
 import numpy as np
+import shapely
 from rasterio import features
 
 from .grid import GridSpec
@@ -12,10 +13,11 @@ from .grid import GridSpec
 LINE_TYPES = {"LineString", "MultiLineString"}
 
 
-def read_vector(path) -> gpd.GeoDataFrame:
-    """gpd.read_file, except OSM tags GDAL takes for dates (start_date=20225-01-01) stay text instead of crashing."""
+def read_vector(path, columns=None) -> gpd.GeoDataFrame:
+    """gpd.read_file, except OSM tags GDAL takes for dates (start_date=20225-01-01) stay text instead of crashing.
+    columns=[] reads the shapes only: far less memory for millions of city buildings."""
     try:
-        return gpd.read_file(path)
+        return gpd.read_file(path, columns=columns)
     except ValueError:  # pyogrio can't make year 20225 a date, and no GDAL option stops it guessing; slower pure-Python read
         import json
         text = pathlib.Path(path).read_text(encoding="utf-8")
@@ -23,13 +25,14 @@ def read_vector(path) -> gpd.GeoDataFrame:
             feats = json.loads(text)["features"]
         except json.JSONDecodeError:  # GeoJSON sequence: one feature per line
             feats = [json.loads(l.lstrip("\x1e")) for l in text.splitlines() if l.strip("\x1e \t")]
-        return gpd.GeoDataFrame.from_features(feats, crs=4326)
+        gdf = gpd.GeoDataFrame.from_features(feats, crs=4326)
+        return gdf if columns is None else gdf[[*columns, "geometry"]]
 
 
-def read_layer(path: pathlib.Path, crs: str) -> gpd.GeoDataFrame:
+def read_layer(path: pathlib.Path, crs: str, columns=None) -> gpd.GeoDataFrame:
     if not path.exists() or path.stat().st_size == 0:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
-    gdf = read_vector(path)
+    gdf = read_vector(path, columns)
     if gdf.empty:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
     if gdf.crs is None:
@@ -41,7 +44,7 @@ def read_layer(path: pathlib.Path, crs: str) -> gpd.GeoDataFrame:
 def mask(geoms, grid: GridSpec, *, all_touched: bool, buffer_m: float = 0.0) -> np.ndarray:
     geoms = [g for g in geoms if g is not None and not g.is_empty]
     if buffer_m > 0:
-        geoms = [g.buffer(buffer_m) for g in geoms]
+        geoms = list(shapely.buffer(geoms, buffer_m))  # all at once: millions of buildings in a big city
     if not geoms:
         return np.zeros((grid.height, grid.width), dtype=bool)
     out = features.rasterize(
