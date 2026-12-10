@@ -28,7 +28,8 @@ jobs:
             [ "$(jq -r .status <<<"$st")" = ready ] || { echo "skip $id (not ready)"; return 0; }
             for path in $(jq -r '.files[].path | select(endswith(".bin"))' <<<"$st"); do
               size=$(jq -r --arg p "$path" '.files[]|select(.path==$p).size' <<<"$st")
-              curl -sSf --retry 3 -D "$d/h" -o "$d/f" "$MAPS/file/$id/$path"
+              # Asking for gzip: shrunk files come back marked gzip (skip); others come back as they are.
+              curl -sSf --retry 3 -H "Accept-Encoding: gzip" -D "$d/h" -o "$d/f" "$MAPS/file/$id/$path"
               grep -qi '^content-encoding: *gzip' "$d/h" && continue  # done already
               raw=$(stat -c%s "$d/f")
               [ "$raw" = "$size" ] || { echo "FAIL $id $path: got $raw bytes, expected $size"; return 1; }
@@ -47,7 +48,8 @@ jobs:
           }
           export -f one tok
           if [ -n "$IDS" ]; then printf '%s\n' $IDS; else
-            gh run list -R "$GITHUB_REPOSITORY" --workflow build-region.yml --status success --limit 5000 --json displayTitle -q '.[].displayTitle|split(" ")|last'
+            # no --status filter: with it GitHub returns at most 1,000 runs
+            gh run list -R "$GITHUB_REPOSITORY" --workflow build-region.yml --limit 5000 --json conclusion,displayTitle -q '.[]|select(.conclusion=="success")|.displayTitle|split(" ")|last'
           fi | grep -E '^[0-9a-z-]+$' | sort -u > ids.txt
           echo "$(wc -l < ids.txt) regions"
           # set -E: any failed step inside one() logs FAIL for that region; the others carry on.
