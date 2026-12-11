@@ -15,10 +15,41 @@ def rid(x, y):  # 1° square id, same as regionId in worker/index.js
     return f"{p(x, 'e', 'w')}{p(y, 'n', 's')}-{p(x + 1, 'e', 'w')}{p(y + 1, 'n', 's')}"
 
 
-def squares(row):  # trail rows: [name, km, x0, y0, x1, y1, line]; every square the trail's box touches
-    x0, y0, x1, y1 = row[2:6]
-    return {(x, y) for x in range(math.floor(min(x0, x1)), math.floor(max(x0, x1)) + 1)
-            for y in range(math.floor(min(y0, y1)), math.floor(max(y0, y1)) + 1)}
+B64U = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def line(code):  # same as decodeRoute in app/src/story/fun.ts
+    buf = bits = 0; data = []
+    for ch in code:
+        v = B64U.find(ch)
+        if v < 0: continue
+        buf = (buf << 6) | v; bits += 6
+        if bits >= 8: bits -= 8; data.append((buf >> bits) & 255)
+    vals, i = [], 0
+    while i < len(data):
+        z = 0; mul = 1
+        while True:
+            b = data[i]; i += 1; z += (b & 127) * mul; mul *= 128
+            if not (b & 128 and i < len(data)): break
+        vals.append(-(z + 1) // 2 if z % 2 else z // 2)
+    x = y = 0; out = []
+    for j in range(0, len(vals) - 1, 2):
+        x += vals[j]; y += vals[j + 1]; out.append((x / 1e5, y / 1e5))
+    return out
+
+
+def snap(v, up):  # same as snap in worker/index.js
+    return round((math.ceil(v / 0.05 - 1e-9) if up else math.floor(v / 0.05 + 1e-9)) * 0.05 * 100) / 100
+
+
+def squares(row):
+    """The 1° squares the app asks for: the whole line plus 0.03° (offerTrailMap in App.tsx), snapped like the worker."""
+    pts = line(row[6]) or [tuple(row[2:4]), tuple(row[4:6])]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    w, s, e, n = snap(min(xs) - 0.03, False), snap(min(ys) - 0.03, False), snap(max(xs) + 0.03, True), snap(max(ys) + 0.03, True)
+    if (e - w) * (n - s) > 1.5:  # the app says "too long for one map" and asks for nothing
+        return set()
+    return {(x, y) for x in range(math.floor(w), math.ceil(e)) for y in range(math.floor(s), math.ceil(n))}
 
 
 def built():
@@ -28,7 +59,7 @@ def built():
 
 
 if __name__ == "__main__":
-    assert rid(-68, -55) == "6800w5500s-6700w5400s" and squares(["", 0, 0.5, 0.5, 1.2, 0.7, ""]) == {(0, 0), (1, 0)}
+    assert rid(-68, -55) == "6800w5500s-6700w5400s" and squares(["", 0, 0.5, 0.5, 1.2, 0.7, ""]) == {(0, 0), (1, 0)} and line("AAACAA") == [(0.0, 0.0), (1e-05, 0.0)]
     ready, need = built(), {}
     for f in sorted(glob.glob(str(FIND / "*trails.json"))):
         for row in json.load(open(f)):
