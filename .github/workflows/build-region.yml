@@ -52,7 +52,13 @@ jobs:
         with: { path: pbf-cache, key: "${{ steps.pbf.outputs.key }}" }
       - name: Build (same steps as on the Mac)
         env: { PBF_CACHE: "${{ github.workspace }}/pbf-cache" }
-        run: ./run_all.sh region.yaml
+        # A busy download server (Overpass, Geofabrik, a dropped connection) fails a build now and then: wait and try again, up to 3 times, so a map someone asked for still comes.
+        run: |
+          for t in 1 2 3; do
+            ./run_all.sh region.yaml && exit 0
+            [ "$t" = 3 ] || { echo "::warning::Build failed (try $t of 3), trying again in $((t * 10)) minutes"; sleep $((t * 600)); }
+          done
+          exit 1
       - uses: actions/cache/save@v4
         if: always() && hashFiles('pbf-cache/*.osm.pbf') != ''
         continue-on-error: true
