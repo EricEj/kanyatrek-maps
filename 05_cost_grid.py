@@ -102,10 +102,16 @@ def main():
                        count=1, dtype="uint8", crs=grid.crs, transform=grid.transform, compress="deflate") as dst:
         dst.write(veg, 1)
 
-    b = read_layer(osm / "buildings.geojson", grid.crs, columns=[])  # shapes only
-    bmask = mask(b.geometry, grid, all_touched=False, buffer_m=cc["building_buffer_m"])
+    # Shapes only, half a million at a time: Tokyo has 7.7 million buildings, too many for the build machine at once.
+    bmask, nb, step = np.zeros_like(soft_block), 0, 500_000
+    while True:
+        b = read_layer(osm / "buildings.geojson", grid.crs, columns=[], skip=nb, limit=step)
+        bmask |= mask(b.geometry, grid, all_touched=False, buffer_m=cc["building_buffer_m"])
+        nb += len(b)
+        if len(b) < step:
+            break
     soft_block |= bmask
-    print(f"  water: {water_cells} cells blocked; buildings: {len(b)} -> {int(bmask.sum())} cells")
+    print(f"  water: {water_cells} cells blocked; buildings: {nb} -> {int(bmask.sum())} cells")
 
     sea = sea_mask(dem, cc["sea_level_block_m"])
     hard_block = sea | np.isnan(dem)

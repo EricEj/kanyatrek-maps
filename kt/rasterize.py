@@ -13,11 +13,11 @@ from .grid import GridSpec
 LINE_TYPES = {"LineString", "MultiLineString"}
 
 
-def read_vector(path, columns=None) -> gpd.GeoDataFrame:
+def read_vector(path, columns=None, skip=0, limit=None) -> gpd.GeoDataFrame:
     """gpd.read_file, except OSM tags GDAL takes for dates (start_date=20225-01-01) stay text instead of crashing.
     columns=[] reads the shapes only: far less memory for millions of city buildings."""
     try:
-        return gpd.read_file(path, columns=columns)
+        return gpd.read_file(path, columns=columns, skip_features=skip, max_features=limit)
     except ValueError:  # pyogrio can't make year 20225 a date, and no GDAL option stops it guessing; slower pure-Python read
         import json
         text = pathlib.Path(path).read_text(encoding="utf-8")
@@ -25,14 +25,15 @@ def read_vector(path, columns=None) -> gpd.GeoDataFrame:
             feats = json.loads(text)["features"]
         except json.JSONDecodeError:  # GeoJSON sequence: one feature per line
             feats = [json.loads(l.lstrip("\x1e")) for l in text.splitlines() if l.strip("\x1e \t")]
-        gdf = gpd.GeoDataFrame.from_features(feats, crs=4326)
+        feats = feats[skip:None if limit is None else skip + limit]
+        gdf = gpd.GeoDataFrame.from_features(feats, crs=4326) if feats else gpd.GeoDataFrame(geometry=[], crs=4326)
         return gdf if columns is None else gdf[[*columns, "geometry"]]
 
 
-def read_layer(path: pathlib.Path, crs: str, columns=None) -> gpd.GeoDataFrame:
+def read_layer(path: pathlib.Path, crs: str, columns=None, skip=0, limit=None) -> gpd.GeoDataFrame:
     if not path.exists() or path.stat().st_size == 0:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
-    gdf = read_vector(path, columns)
+    gdf = read_vector(path, columns, skip, limit)
     if gdf.empty:
         return gpd.GeoDataFrame(geometry=[], crs=crs)
     if gdf.crs is None:
