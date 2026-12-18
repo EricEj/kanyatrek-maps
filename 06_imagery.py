@@ -1,18 +1,24 @@
 """Step 5a: Sentinel-2 L2A true-colour mosaic for the bbox (Earth Search STAC, public AWS COGs).
 
 Least-cloudy scenes are used first; later scenes only fill pixels still empty.
+Cloud and cloud-shadow pixels (the scene's own SCL map) are skipped, so a later clear
+scene fills them; any still cloudy at the end take the least-cloudy scene's pixels.
 Output: work/imagery_3857.tif  uint8 RGB, EPSG:3857, ~10 m pixels (0 = no data)
 """
 import mercantile
 import numpy as np
 import rasterio
 from affine import Affine
+from scipy.ndimage import binary_dilation
 from pystac_client import Client
 from rasterio.env import Env
 from rasterio.vrt import WarpedVRT
 from rasterio.warp import Resampling
 
 from kt.config import bbox_tuple, cli, work
+
+# Sentinel-2 SCL classes to skip: 3 cloud shadow, 8 cloud medium, 9 cloud high, 10 thin cirrus.
+CLOUDY = [3, 8, 9, 10]
 
 GDAL_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES",
                 GDAL_HTTP_MAX_RETRY="4", GDAL_HTTP_RETRY_DELAY="2", VSI_CACHE="TRUE")
@@ -31,14 +37,23 @@ def main():
     items = list(Client.open(ic["stac_url"]).search(
         collections=[ic["collection"]], bbox=[w, s, e, n], datetime=ic["datetime"],
         query={"eo:cloud_cover": {"lt": ic["max_cloud_pct"]}}, max_items=200).items())
-    items.sort(key=lambda it: (it.properties.get("eo:cloud_cover", 100),
-                               it.properties.get("s2:nodata_pixel_percentage", 100)))
     print(f"  {len(items)} candidate scenes")
     if not items:
         print("  no scenes found (remote islands, polar edges); imagery skipped, the map shows without photos")
         return
+    # Clearest over THIS area first (a scene's own cloud % covers its whole 110 km tile).
+    cw, ch = max(1, width // 20), max(1, height // 20)
+    coarse = Affine(res * width / cw, 0, left, 0, -res * height / ch, top)
+    with Env(**GDAL_ENV):
+        def murk(it):
+            if "scl" not in it.assets:
+                return 2 + it.properties.get("eo:cloud_cover", 100) / 100
+            scl = read(it.assets["scl"].href, coarse, cw, ch, Resampling.nearest)[0]
+            return float(((scl == 0) | np.isin(scl, CLOUDY)).mean())
+        items.sort(key=murk)
 
     mosaic = np.zeros((3, height, width), dtype="uint8")
+    backup = np.zeros_like(mosaic)  # cloudy pixels too, used only where no clear one was found
     used = []
     with Env(**GDAL_ENV):
         for it in items:
@@ -47,18 +62,25 @@ def main():
             empty = (mosaic == 0).all(axis=0)
             if empty.mean() < 0.001:
                 break
-            href = it.assets["visual"].href
-            with rasterio.open(href) as src, WarpedVRT(
-                    src, crs="EPSG:3857", transform=transform, width=width, height=height,
-                    resampling=Resampling.bilinear, nodata=0) as vrt:
-                arr = vrt.read()
-            fill = empty & (arr != 0).any(axis=0)
+            arr = read(it.assets["visual"].href, transform, width, height, Resampling.bilinear)
+            has = (arr != 0).any(axis=0)
+            gap = (backup == 0).all(axis=0) & has
+            backup[:, gap] = arr[:, gap]
+            if "scl" in it.assets:
+                scl = read(it.assets["scl"].href, transform, width, height, Resampling.nearest)[0]
+                # Grown by 50 m so the bright cloud edges go too.
+                has &= ~binary_dilation(np.isin(scl, CLOUDY), iterations=5)
+            fill = empty & has
             if fill.sum() == 0:
                 continue
             mosaic[:, fill] = arr[:, fill]
             used.append(it.id)
             print(f"  + {it.id} cloud={it.properties.get('eo:cloud_cover'):.1f}%  "
                   f"filled {100 * fill.mean():.1f}%  remaining empty {100 * (mosaic == 0).all(axis=0).mean():.1f}%")
+
+    left_over = (mosaic == 0).all(axis=0)
+    mosaic[:, left_over] = backup[:, left_over]
+    print(f"  cloudy everywhere, kept as is: {100 * left_over.mean():.1f}%")
 
     p = work(cfg, "imagery_3857.tif")
     with rasterio.open(p, "w", driver="GTiff", width=width, height=height, count=3, dtype="uint8",
@@ -68,6 +90,13 @@ def main():
         dst.update_tags(scenes=",".join(used))
     work(cfg, "imagery_scenes.txt").write_text("\n".join(used) + "\n")
     print(f"wrote {p} {width}x{height} from {len(used)} scenes")
+
+
+def read(href, transform, width, height, resampling):
+    """One scene asset warped onto the output grid (0 = no data)."""
+    with rasterio.open(href) as src, WarpedVRT(src, crs="EPSG:3857", transform=transform, width=width,
+                                               height=height, resampling=resampling, nodata=0) as vrt:
+        return vrt.read()
 
 
 if __name__ == "__main__":
