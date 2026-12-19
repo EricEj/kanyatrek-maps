@@ -80,7 +80,7 @@ def main():
             if len(used) >= ic["max_scenes"] and (it not in order or len(used) >= 3 * ic["max_scenes"]):
                 break
             empty = (mosaic == 0).all(axis=0)
-            if not empty.any():
+            if empty.mean() < 0.0001:  # under 0.01% left: more scenes add almost nothing but time
                 break
             arr = read(it.assets["visual"].href, transform, width, height, Resampling.bilinear)
             has = (arr != 0).any(axis=0)
