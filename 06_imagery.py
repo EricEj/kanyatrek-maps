@@ -19,6 +19,8 @@ from kt.config import bbox_tuple, cli, work
 
 # Sentinel-2 SCL classes to skip: 3 cloud shadow, 8 cloud medium, 9 cloud high, 10 thin cirrus.
 CLOUDY = [3, 8, 9, 10]
+# SCL classes that are clear ground: 4 vegetation, 5 bare, 6 water, 11 snow.
+CLEAR = [4, 5, 6, 11]
 
 GDAL_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES",
                 GDAL_HTTP_MAX_RETRY="4", GDAL_HTTP_RETRY_DELAY="2", VSI_CACHE="TRUE")
@@ -41,16 +43,24 @@ def main():
     if not items:
         print("  no scenes found (remote islands, polar edges); imagery skipped, the map shows without photos")
         return
-    # Clearest over THIS area first (a scene's own cloud % covers its whole 110 km tile).
+    # Pick scenes one at a time: next is the one adding the most clear ground still missing, on a 200 m grid
+    # (a scene's own cloud % covers its whole 110 km tile, and a square can straddle two tiles).
+    # "Clear" = vegetation, bare ground, water or snow; haze (unclassified) and clouds don't count.
     cw, ch = max(1, width // 20), max(1, height // 20)
     coarse = Affine(res * width / cw, 0, left, 0, -res * height / ch, top)
+    items.sort(key=lambda it: it.properties.get("eo:cloud_cover", 100))
     with Env(**GDAL_ENV):
-        def murk(it):
-            if "scl" not in it.assets:
-                return 2 + it.properties.get("eo:cloud_cover", 100) / 100
-            scl = read(it.assets["scl"].href, coarse, cw, ch, Resampling.nearest)[0]
-            return float(((scl == 0) | np.isin(scl, CLOUDY)).mean())
-        items.sort(key=murk)
+        good = {it.id: np.isin(read(it.assets["scl"].href, coarse, cw, ch, Resampling.nearest)[0], CLEAR)
+                for it in items if "scl" in it.assets}
+    order, have, rest = [], np.zeros((ch, cw), bool), [it for it in items if it.id in good]
+    while rest:
+        best = max(rest, key=lambda it: (good[it.id] & ~have).sum())  # ties: least cloudy (sorted above)
+        if not (good[best.id] & ~have).any():
+            break
+        order.append(best)
+        rest.remove(best)
+        have |= good[best.id]
+    items = order + [it for it in items if it not in order]
 
     mosaic = np.zeros((3, height, width), dtype="uint8")
     backup = np.zeros_like(mosaic)  # cloudy pixels too, used only where no clear one was found
