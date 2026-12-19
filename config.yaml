@@ -52,7 +52,7 @@ imagery:
   stac_url: "https://earth-search.aws.element84.com/v1"
   collection: sentinel-2-l2a
   datetime: "2024-01-01/2025-03-31"   # dry season scenes are least cloudy here
-  max_cloud_pct: 15
+  max_cloud_pct: 40   # a tile's cloud % is for all 110 km: clouds over this area are skipped pixel by pixel
   max_scenes: 10
   resolution_m: 10
 

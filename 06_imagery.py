@@ -67,7 +67,8 @@ def main():
     used = []
     with Env(**GDAL_ENV):
         for it in items:
-            if len(used) >= ic["max_scenes"]:
+            # Scenes chosen above for their clear ground always count; the cap is for the rest.
+            if len(used) >= ic["max_scenes"] and (it not in order or len(used) >= 3 * ic["max_scenes"]):
                 break
             empty = (mosaic == 0).all(axis=0)
             if empty.mean() < 0.001:
