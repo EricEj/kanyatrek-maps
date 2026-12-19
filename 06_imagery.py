@@ -21,6 +21,8 @@ from kt.config import bbox_tuple, cli, work
 CLOUDY = [3, 8, 9, 10]
 # SCL classes that are clear ground: 4 vegetation, 5 bare, 6 water, 11 snow.
 CLEAR = [4, 5, 6, 11]
+# Aerosol optical thickness x1000 above which a scene counts as hazy.
+HAZE = 200
 
 GDAL_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES",
                 GDAL_HTTP_MAX_RETRY="4", GDAL_HTTP_RETRY_DELAY="2", VSI_CACHE="TRUE")
@@ -45,21 +47,28 @@ def main():
         return
     # Pick scenes one at a time: next is the one adding the most clear ground still missing, on a 200 m grid
     # (a scene's own cloud % covers its whole 110 km tile, and a square can straddle two tiles).
-    # "Clear" = vegetation, bare ground, water or snow; haze (unclassified) and clouds don't count.
+    # "Clear" = vegetation, bare ground, water or snow; clouds don't count. Haze reads as clear ground, so
+    # first only low-haze ground counts (aerosol optical thickness < 0.2), then any clear ground for the rest.
     cw, ch = max(1, width // 20), max(1, height // 20)
     coarse = Affine(res * width / cw, 0, left, 0, -res * height / ch, top)
     items.sort(key=lambda it: it.properties.get("eo:cloud_cover", 100))
+    good, crisp = {}, {}
     with Env(**GDAL_ENV):
-        good = {it.id: np.isin(read(it.assets["scl"].href, coarse, cw, ch, Resampling.nearest)[0], CLEAR)
-                for it in items if "scl" in it.assets}
-    order, have, rest = [], np.zeros((ch, cw), bool), [it for it in items if it.id in good]
-    while rest:
-        best = max(rest, key=lambda it: (good[it.id] & ~have).sum())  # ties: least cloudy (sorted above)
-        if not (good[best.id] & ~have).any():
-            break
-        order.append(best)
-        rest.remove(best)
-        have |= good[best.id]
+        for it in items:
+            if "scl" in it.assets:
+                good[it.id] = np.isin(read(it.assets["scl"].href, coarse, cw, ch, Resampling.nearest)[0], CLEAR)
+                aot = read(it.assets["aot"].href, coarse, cw, ch, Resampling.nearest)[0] if "aot" in it.assets else None
+                crisp[it.id] = good[it.id] & (aot < HAZE) if aot is not None else good[it.id]
+    order, have = [], np.zeros((ch, cw), bool)
+    for ok in (crisp, good):
+        rest = [it for it in items if it.id in ok and it not in order]
+        while rest:
+            best = max(rest, key=lambda it: (ok[it.id] & ~have).sum())  # ties: least cloudy (sorted above)
+            if not (ok[best.id] & ~have).any():
+                break
+            order.append(best)
+            rest.remove(best)
+            have |= ok[best.id]
     items = order + [it for it in items if it not in order]
 
     mosaic = np.zeros((3, height, width), dtype="uint8")
@@ -71,7 +80,7 @@ def main():
             if len(used) >= ic["max_scenes"] and (it not in order or len(used) >= 3 * ic["max_scenes"]):
                 break
             empty = (mosaic == 0).all(axis=0)
-            if empty.mean() < 0.001:
+            if not empty.any():
                 break
             arr = read(it.assets["visual"].href, transform, width, height, Resampling.bilinear)
             has = (arr != 0).any(axis=0)
